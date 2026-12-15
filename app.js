@@ -57,6 +57,7 @@ const elements = {
   lifetimeCaption: document.querySelector("#lifetime-chart-caption"),
   lifetimeLegend: document.querySelector("#lifetime-legend"),
   dialog: document.querySelector("#run-dialog"),
+  closeDialog: document.querySelector("#close-dialog"),
   form: document.querySelector("#run-form"),
   formError: document.querySelector("#form-error"),
   toast: document.querySelector("#toast"),
@@ -65,6 +66,7 @@ const elements = {
   avatar: document.querySelector(".avatar"),
   topbarAvatar: document.querySelector("#topbar-avatar"),
   photoDialog: document.querySelector("#photo-dialog"),
+  closePhotoDialog: document.querySelector("#close-photo"),
   photoPreview: document.querySelector("#photo-preview"),
   themeToggle: document.querySelector("#theme-toggle"),
   themeColor: document.querySelector("#theme-color"),
@@ -831,8 +833,16 @@ function bindEvents() {
     });
   }
 
-  document.querySelectorAll("[data-open-activity], [data-open-log-run]").forEach((button) => {
+  document.querySelectorAll("#open-log-run, [data-open-activity], [data-open-log-run]").forEach((button) => {
     button.addEventListener("click", openActivityDialog);
+  });
+
+  elements.closeDialog?.addEventListener("click", () => {
+    elements.dialog?.close();
+  });
+
+  elements.closePhotoDialog?.addEventListener("click", () => {
+    elements.photoDialog?.close();
   });
 
   document.querySelectorAll("[data-open-view]").forEach((button) => {
