@@ -72,6 +72,7 @@ const elements = {
   loginModal: document.querySelector("#login-modal"),
   loginForm: document.querySelector("#login-form"),
   cancelLoginButton: document.querySelector("#cancel-button"),
+  cancelLoginSecondaryButton: document.querySelector("#cancel-login-secondary"),
   logoutButton: document.querySelector("#logout-button"),
   profileTrigger: document.querySelector(".profile-button"),
   gpxInput: document.querySelector("#gpx-file-input"),
@@ -745,7 +746,10 @@ function openActivityDialog() {
   const dateInput = elements.form.querySelector('input[name="date"]');
   if (dateInput) dateInput.value = relativeDate(0);
   if (elements.formError) elements.formError.textContent = "";
-  if (elements.gpxSummary) elements.gpxSummary.textContent = "";
+  if (elements.gpxSummary) {
+    elements.gpxSummary.textContent = "";
+    elements.gpxSummary.hidden = true;
+  }
   if (typeof elements.dialog.showModal === "function") {
     elements.dialog.showModal();
   }
@@ -768,8 +772,8 @@ function bindEvents() {
     });
   }
 
-  if (elements.cancelLoginButton) {
-    elements.cancelLoginButton.addEventListener("click", (event) => {
+  [elements.cancelLoginButton, elements.cancelLoginSecondaryButton].forEach((button) => {
+    button?.addEventListener("click", (event) => {
       if (!hasActiveAuthSession()) {
         event.preventDefault();
         syncAuthGate();
@@ -777,13 +781,19 @@ function bindEvents() {
         modal.close();
       }
     });
-  }
+  });
 
   if (elements.loginForm) {
     elements.loginForm.addEventListener("submit", (event) => {
       event.preventDefault();
       const formData = new FormData(elements.loginForm);
-      const rawName = String(formData.get("name") || formData.get("displayName") || formData.get("email") || "").trim();
+      const rawName = String(
+        formData.get("username")
+        || formData.get("name")
+        || formData.get("displayName")
+        || formData.get("email")
+        || ""
+      ).trim();
       const displayName = rawName || DEFAULT_USER_NAME;
       const userId = slugifyUserId(displayName);
 
@@ -821,8 +831,14 @@ function bindEvents() {
     });
   }
 
-  document.querySelectorAll("[data-open-activity]").forEach((button) => {
+  document.querySelectorAll("[data-open-activity], [data-open-log-run]").forEach((button) => {
     button.addEventListener("click", openActivityDialog);
+  });
+
+  document.querySelectorAll("[data-open-view]").forEach((button) => {
+    button.addEventListener("click", () => {
+      navigateToView(button.dataset.openView);
+    });
   });
 
   document.querySelectorAll(".nav-link[data-view-target]").forEach((link) => {
@@ -864,10 +880,14 @@ function bindEvents() {
         if (dateField && stats.dateStr) dateField.value = stats.dateStr;
 
         if (elements.gpxSummary) {
+          elements.gpxSummary.hidden = false;
           elements.gpxSummary.textContent = `Loaded ${stats.distanceKm} km, ↗ ${stats.elevationGainM} m${stats.durationMin ? `, ${stats.durationMin} min` : ""}.`;
         }
       } catch (error) {
-        if (elements.gpxSummary) elements.gpxSummary.textContent = error.message || "Could not read GPX file.";
+        if (elements.gpxSummary) {
+          elements.gpxSummary.hidden = false;
+          elements.gpxSummary.textContent = error.message || "Could not read GPX file.";
+        }
       }
     });
   }
@@ -882,7 +902,8 @@ function bindEvents() {
 
       const formData = new FormData(elements.form);
       const name = String(formData.get("name") || "").trim();
-      const type = ACTIVITY_TYPES.includes(String(formData.get("type"))) ? String(formData.get("type")) : "run";
+      const rawType = String(formData.get("activityType") || formData.get("type") || "run");
+      const type = ACTIVITY_TYPES.includes(rawType) ? rawType : "run";
       const distance = Number(formData.get("distance"));
       const duration = Number(formData.get("duration"));
       const elevation = Number(formData.get("elevation")) || 0;
