@@ -104,6 +104,11 @@ function writeAuthSession(session) {
   }
 }
 
+function hasActiveAuthSession() {
+  const session = readAuthSession();
+  return Boolean(session && (session.userId || session.displayName || session.email));
+}
+
 function getActiveDisplayName() {
   const session = readAuthSession();
   if (session?.displayName) return session.displayName;
@@ -272,6 +277,24 @@ function syncAuthUI() {
   }
 }
 
+function syncAuthGate() {
+  const modal = elements.loginModal || document.querySelector("#login-modal");
+  if (!modal) return;
+
+  const authenticated = hasActiveAuthSession();
+  document.documentElement.classList.toggle("auth-locked", !authenticated);
+
+  if (!authenticated) {
+    if (!modal.open && typeof modal.showModal === "function") {
+      modal.showModal();
+    }
+  } else if (modal.open && typeof modal.close === "function") {
+    modal.close();
+  }
+
+  syncAuthUI();
+}
+
 function renderStats() {
   const now = new Date();
   const weeklyActivities = activitiesForWeek(now);
@@ -284,15 +307,6 @@ function renderStats() {
   const today = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" }).format(now);
 
   if (elements.date) elements.date.textContent = today;
-  const displayName = getActiveDisplayName();
-  const firstName = displayName.split(" ")[0];
-  if (elements.profileName) elements.profileName.textContent = displayName;
-  if (elements.welcomeName) elements.welcomeName.textContent = firstName;
-  if (elements.avatar) elements.avatar.textContent = firstName[0].toUpperCase();
-  if (elements.topbarAvatar) {
-    elements.topbarAvatar.textContent = firstName[0].toUpperCase();
-    elements.topbarAvatar.setAttribute("aria-label", displayName);
-  }
   if (elements.weekDistance) elements.weekDistance.textContent = formatDistance(distance);
   if (elements.weekRuns) {
     elements.weekRuns.textContent = `${weeklyActivities.length} ${weeklyActivities.length === 1 ? "activity" : "activities"}`;
@@ -377,10 +391,14 @@ function renderProgress() {
     weekActivities.filter((activity) => activity.type === type)
       .reduce((total, activity) => total + Number(activity.distance), 0),
   ]));
-  document.querySelector("#progress-run-total").textContent = `${formatDistance(distances.run)} km`;
-  document.querySelector("#progress-bike-total").textContent = `${formatDistance(distances.bike)} km`;
-  document.querySelector("#progress-hike-total").textContent = `${formatDistance(distances.hike)} km`;
-  document.querySelector("#progress-walk-total").textContent = `${formatDistance(distances.walk)} km`;
+  const runEl = document.querySelector("#progress-run-total");
+  const bikeEl = document.querySelector("#progress-bike-total");
+  const hikeEl = document.querySelector("#progress-hike-total");
+  const walkEl = document.querySelector("#progress-walk-total");
+  if (runEl) runEl.textContent = `${formatDistance(distances.run)} km`;
+  if (bikeEl) bikeEl.textContent = `${formatDistance(distances.bike)} km`;
+  if (hikeEl) hikeEl.textContent = `${formatDistance(distances.hike)} km`;
+  if (walkEl) walkEl.textContent = `${formatDistance(distances.walk)} km`;
   elements.progressWeekFilter.value = selectedWeek;
   if (elements.progressWeekLabel) elements.progressWeekLabel.textContent = weekLabel(selectedWeek);
   const selectedType = elements.progressTypeFilter.value;
@@ -388,8 +406,10 @@ function renderProgress() {
     ? weekActivities
     : weekActivities.filter((activity) => activity.type === selectedType);
   const total = displayedActivities.reduce((sum, activity) => sum + Number(activity.distance), 0);
-  document.querySelector("#progress-total").textContent = `${formatDistance(total)} km`;
-  document.querySelector("#progress-chart-caption").textContent = `${selectedType === "all" ? "All activities" : activityTypeLabel(selectedType)} · ${weekLabel(selectedWeek)}`;
+  const totalEl = document.querySelector("#progress-total");
+  const captionEl = document.querySelector("#progress-chart-caption");
+  if (totalEl) totalEl.textContent = `${formatDistance(total)} km`;
+  if (captionEl) captionEl.textContent = `${selectedType === "all" ? "All activities" : activityTypeLabel(selectedType)} · ${weekLabel(selectedWeek)}`;
   const dailyTotals = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(start);
     date.setDate(date.getDate() + index);
@@ -691,338 +711,287 @@ function parseGpxStats(xmlText) {
       if (!Number.isNaN(lat) && !Number.isNaN(lon) && !Number.isNaN(prevPoint.lat) && !Number.isNaN(prevPoint.lon)) {
         distanceKm += haversineKm(prevPoint.lat, prevPoint.lon, lat, lon);
       }
-      if (ele !== null && prevPoint.ele !== null && !Number.isNaN(ele) && !Number.isNaN(prevPoint.ele)) {
-        const diff = ele - prevPoint.ele;
-        if (diff > 0) elevationGainM += diff;
+      if (ele !== null && prevPoint.ele !== null && !Number.isNaN(ele) && !Number.isNaN(prevPoint.ele) && ele > prevPoint.ele) {
+        elevationGainM += ele - prevPoint.ele;
       }
     }
 
     prevPoint = { lat, lon, ele };
   }
 
-  const durationMin =
-    firstTime !== null && lastTime !== null && lastTime > firstTime
-      ? Math.max(1, Math.round((lastTime - firstTime) / 60000))
-      : null;
-
-  const isoDate =
-    firstTime !== null && !Number.isNaN(firstTime)
-      ? localDateString(new Date(firstTime))
-      : null;
+  const durationMin = firstTime !== null && lastTime !== null && lastTime > firstTime
+    ? Math.max(1, Math.round((lastTime - firstTime) / 60000))
+    : null;
+  const dateStr = firstTime !== null && !Number.isNaN(firstTime)
+    ? localDateString(new Date(firstTime))
+    : relativeDate(0);
 
   return {
     name: trackName,
-    distance: Number(distanceKm.toFixed(1)),
-    duration: durationMin,
-    elevation: Math.round(elevationGainM),
-    date: isoDate,
-    pointsCount: points.length,
+    distanceKm: Number(distanceKm.toFixed(1)),
+    elevationGainM: Math.round(elevationGainM),
+    durationMin,
+    dateStr,
   };
 }
 
-function resetGpxUi() {
-  if (elements.gpxInput) elements.gpxInput.value = "";
-  if (elements.gpxSummary) {
-    elements.gpxSummary.hidden = true;
-    elements.gpxSummary.textContent = "";
-  }
-}
-
-function openLoginModal(event) {
-  if (!elements.loginModal) return;
-  if (event?.target?.closest("select")) return;
-  event?.preventDefault();
-  elements.loginForm?.reset();
-  if (typeof elements.loginModal.showModal === "function") {
-    elements.loginModal.showModal();
-  } else {
-    elements.loginModal.setAttribute("open", "");
-  }
-}
-
-function closeLoginModal() {
-  if (!elements.loginModal) return;
-  if (typeof elements.loginModal.close === "function") {
-    elements.loginModal.close();
-  } else {
-    elements.loginModal.removeAttribute("open");
-  }
-}
-
-function handleLoginSubmit(event) {
-  event.preventDefault();
-  const usernameValue = (document.querySelector("#username")?.value || "").trim();
-  const passwordValue = document.querySelector("#password")?.value || "";
-
-  if (!usernameValue || !passwordValue) {
-    alert("Zadej uživatelské jméno/e-mail a heslo.");
+function openActivityDialog() {
+  if (!hasActiveAuthSession()) {
+    syncAuthGate();
     return;
   }
-
-  const nextUserId = slugifyUserId(usernameValue);
-  const displayName = usernameValue;
-
-  currentUserId = nextUserId;
-  activities = loadActivities(currentUserId);
-  try {
-    localStorage.setItem(CURRENT_USER_KEY, currentUserId);
-  } catch (error) {
-    console.error("Could not save current user ID.", error);
-  }
-  writeAuthSession({ userId: currentUserId, displayName });
-
-  closeLoginModal();
-  render();
-  showToast(`Přihlášen jako ${displayName}`);
-}
-
-function handleLogout() {
-  writeAuthSession(null);
-  currentUserId = DEFAULT_USER_ID;
-  activities = loadActivities(currentUserId);
-  try {
-    localStorage.setItem(CURRENT_USER_KEY, currentUserId);
-  } catch (error) {
-    console.error("Could not reset current user ID.", error);
-  }
-  render();
-  showToast("Odhlášeno");
-}
-
-document.querySelector("#open-log-run")?.addEventListener("click", () => {
-  const dateField = elements.form?.elements.namedItem("date");
-  if (dateField) dateField.value = relativeDate(0);
-  if (elements.formError) elements.formError.textContent = "";
-  resetGpxUi();
-  elements.dialog?.showModal();
-});
-
-document.querySelectorAll("[data-open-log-run]").forEach((button) => {
-  button.addEventListener("click", () => document.querySelector("#open-log-run")?.click());
-});
-
-document.querySelectorAll(".nav-link[data-view-target]").forEach((link) => {
-  link.addEventListener("click", (event) => {
-    event.preventDefault();
-    navigateToView(link.dataset.viewTarget);
-  });
-});
-
-window.addEventListener("popstate", () => {
-  const viewName = window.location.hash.replace("#", "").replace("-view", "");
-  navigateToView(["overview", "activities", "progress"].includes(viewName) ? viewName : "overview", false);
-});
-
-document.querySelectorAll("[data-open-view]").forEach((button) => {
-  button.addEventListener("click", () => navigateToView(button.dataset.openView));
-});
-
-document.querySelector(".brand")?.addEventListener("click", (event) => {
-  event.preventDefault();
-  navigateToView("overview");
-});
-
-elements.themeToggle?.addEventListener("click", () => {
-  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true);
-});
-
-try {
-  applyTheme(localStorage.getItem(THEME_STORAGE_KEY) || "light");
-} catch (error) {
-  console.error("Could not load the saved theme preference.", error);
-  applyTheme("light");
-}
-
-elements.feedTypeFilter?.addEventListener("change", renderPublicActivities);
-elements.feedWeekFilter?.addEventListener("change", renderPublicActivities);
-elements.progressWeekFilter?.addEventListener("change", renderProgress);
-elements.progressTypeFilter?.addEventListener("change", renderProgress);
-elements.lifetimeYearFilter?.addEventListener("change", renderLifetimeChart);
-
-document.querySelector("#close-dialog")?.addEventListener("click", () => elements.dialog?.close());
-elements.dialog?.addEventListener("click", (event) => {
-  if (event.target === elements.dialog) elements.dialog.close();
-});
-elements.dialog?.addEventListener("close", resetGpxUi);
-
-document.querySelector("#close-photo")?.addEventListener("click", () => elements.photoDialog?.close());
-elements.photoDialog?.addEventListener("click", (event) => {
-  if (event.target === elements.photoDialog) elements.photoDialog.close();
-});
-
-elements.gpxInput?.addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
-  if (elements.formError) elements.formError.textContent = "";
-  if (!file) {
-    resetGpxUi();
-    return;
-  }
-
-  try {
-    const text = await file.text();
-    const stats = parseGpxStats(text);
-
-    const nameField = elements.form?.elements.namedItem("name");
-    const distanceField = elements.form?.elements.namedItem("distance");
-    const durationField = elements.form?.elements.namedItem("duration");
-    const elevationField = elements.form?.elements.namedItem("elevation");
-    const dateField = elements.form?.elements.namedItem("date");
-
-    if (stats.name && nameField && !nameField.value.trim()) {
-      nameField.value = stats.name.slice(0, 50);
-    }
-    if (distanceField) distanceField.value = String(stats.distance);
-    if (stats.duration !== null && durationField) {
-      durationField.value = String(stats.duration);
-    }
-    if (elevationField) elevationField.value = String(stats.elevation);
-    if (stats.date && dateField) {
-      dateField.value = stats.date;
-    }
-
-    if (elements.gpxSummary) {
-      elements.gpxSummary.hidden = false;
-      elements.gpxSummary.textContent = `GPX loaded (${stats.pointsCount} pts): ${stats.distance.toFixed(1)} km · ${stats.duration ?? "—"} min · +${stats.elevation} m`;
-    }
-    showToast("GPX statistics filled into form.");
-  } catch (error) {
-    console.error("GPX parse error:", error);
-    if (elements.formError) elements.formError.textContent = error.message || "Could not read GPX file.";
-    if (elements.gpxSummary) elements.gpxSummary.hidden = true;
-  }
-});
-
-elements.form?.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (elements.formError) elements.formError.textContent = "";
-
-  const formData = new FormData(elements.form);
-  const name = String(formData.get("name") || "").trim();
-  const type = String(formData.get("activityType") || "run");
-  const distance = Number(formData.get("distance"));
-  const duration = Number(formData.get("duration"));
-  const elevation = Number(formData.get("elevation") || 0);
-  const date = String(formData.get("date") || "");
-  const note = String(formData.get("note") || "").trim();
-  const visibility = formData.get("visibility") === "public" ? "public" : "private";
-  const photoFile = formData.get("photo");
-
-  if (!Number.isFinite(distance) || distance <= 0) {
-    if (elements.formError) elements.formError.textContent = "Enter a distance greater than 0 km.";
-    return;
-  }
-  if (!Number.isFinite(duration) || duration <= 0) {
-    if (elements.formError) elements.formError.textContent = "Enter a duration greater than 0 minutes.";
-    return;
-  }
-  if (!date) {
-    if (elements.formError) elements.formError.textContent = "Choose a date for your activity.";
-    return;
-  }
-
-  let photo = "";
-  try {
-    if (photoFile instanceof File && photoFile.size > 0) {
-      photo = await readActivityPhoto(photoFile);
-    }
-  } catch (error) {
-    if (elements.formError) elements.formError.textContent = error.message || "Could not process photo.";
-    return;
-  }
-
-  const newActivity = normalizeActivity({
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    name,
-    type,
-    distance,
-    duration,
-    elevation: Number.isFinite(elevation) ? elevation : 0,
-    date,
-    note,
-    visibility,
-    photo,
-  });
-
-  const nextActivities = [newActivity, ...activities];
-  if (!saveActivities(nextActivities, currentUserId)) {
-    if (elements.formError) elements.formError.textContent = "Could not save activity to browser storage.";
-    return;
-  }
-
-  activities = nextActivities;
+  if (!elements.dialog || !elements.form) return;
   elements.form.reset();
-  resetGpxUi();
-  elements.dialog?.close();
-  render();
-  showToast("Activity saved!");
-});
-
-function handleActivityListClick(event) {
-  const deleteButton = event.target.closest("[data-delete-id]");
-  if (deleteButton) {
-    const ownerId = deleteButton.dataset.deleteOwner || currentUserId;
-    const ownerName = getActiveDisplayName();
-    const ownerActivities = loadActivities(ownerId);
-    const activity = ownerActivities.find((item) => item.id === deleteButton.dataset.deleteId);
-    if (ownerId !== currentUserId || !activity || !window.confirm(`Remove “${activity.name || "activity"}” from ${ownerName}'s activities?`)) {
-      return;
-    }
-    const nextActivities = ownerActivities.filter((item) => item.id !== activity.id);
-    if (!saveActivities(nextActivities, ownerId)) {
-      showToast("Could not remove this activity. Please check browser storage and try again.");
-      return;
-    }
-    if (ownerId === currentUserId) activities = nextActivities;
-    render();
-    showToast("Activity removed.");
-    return;
-  }
-  const photoButton = event.target.closest("[data-photo-id]");
-  if (photoButton) {
-    const ownerId = photoButton.dataset.photoOwner || currentUserId;
-    const activity = loadActivities(ownerId).find((item) => item.id === photoButton.dataset.photoId);
-    if (!activity?.photo) return;
-    if (elements.photoPreview) elements.photoPreview.src = activity.photo;
-    elements.photoDialog?.showModal();
+  const dateInput = elements.form.querySelector('input[name="date"]');
+  if (dateInput) dateInput.value = relativeDate(0);
+  if (elements.formError) elements.formError.textContent = "";
+  if (elements.gpxSummary) elements.gpxSummary.textContent = "";
+  if (typeof elements.dialog.showModal === "function") {
+    elements.dialog.showModal();
   }
 }
 
-function handleActivityVisibilityChange(event) {
-  const select = event.target.closest("[data-visibility-id]");
-  if (!select) return;
-  const ownerId = select.dataset.visibilityOwner;
-  const ownerActivities = loadActivities(ownerId);
-  const target = ownerActivities.find((activity) => activity.id === select.dataset.visibilityId);
-  if (ownerId !== currentUserId || !target) {
-    showToast("You can only change visibility on your own activities.");
-    render();
-    return;
+function bindEvents() {
+  const modal = elements.loginModal || document.querySelector("#login-modal");
+  if (modal) {
+    modal.addEventListener("cancel", (event) => {
+      if (!hasActiveAuthSession()) {
+        event.preventDefault();
+        syncAuthGate();
+      }
+    });
+    modal.addEventListener("click", (event) => {
+      if (!hasActiveAuthSession() && event.target === modal) {
+        event.preventDefault();
+        syncAuthGate();
+      }
+    });
   }
 
-  const nextVisibility = select.value === "public" ? "public" : "private";
-  const nextActivities = ownerActivities.map((activity) => (
-    activity.id === target.id ? { ...activity, visibility: nextVisibility } : activity
-  ));
-  if (!saveActivities(nextActivities, ownerId)) {
-    showToast("Could not update activity visibility. Please check browser storage.");
-    render();
-    return;
+  if (elements.cancelLoginButton) {
+    elements.cancelLoginButton.addEventListener("click", (event) => {
+      if (!hasActiveAuthSession()) {
+        event.preventDefault();
+        syncAuthGate();
+      } else if (modal?.open) {
+        modal.close();
+      }
+    });
   }
-  activities = nextActivities;
-  render();
-  showToast(`Activity is now ${nextVisibility}.`);
+
+  if (elements.loginForm) {
+    elements.loginForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const formData = new FormData(elements.loginForm);
+      const rawName = String(formData.get("name") || formData.get("displayName") || formData.get("email") || "").trim();
+      const displayName = rawName || DEFAULT_USER_NAME;
+      const userId = slugifyUserId(displayName);
+
+      writeAuthSession({ userId, displayName, signedInAt: new Date().toISOString() });
+      try {
+        localStorage.setItem(CURRENT_USER_KEY, userId);
+      } catch (error) {
+        console.error("Could not persist user id.", error);
+      }
+
+      currentUserId = userId;
+      activities = loadActivities(currentUserId);
+      render();
+      syncAuthGate();
+      showToast(`Signed in as ${displayName}.`);
+    });
+  }
+
+  if (elements.logoutButton) {
+    elements.logoutButton.addEventListener("click", () => {
+      writeAuthSession(null);
+      currentUserId = loadCurrentUser();
+      activities = loadActivities(currentUserId);
+      render();
+      syncAuthGate();
+      showToast("Signed out.");
+    });
+  }
+
+  if (elements.profileTrigger) {
+    elements.profileTrigger.addEventListener("click", () => {
+      if (modal && typeof modal.showModal === "function" && !modal.open) {
+        modal.showModal();
+      }
+    });
+  }
+
+  document.querySelectorAll("[data-open-activity]").forEach((button) => {
+    button.addEventListener("click", openActivityDialog);
+  });
+
+  document.querySelectorAll(".nav-link[data-view-target]").forEach((link) => {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      navigateToView(link.dataset.viewTarget);
+    });
+  });
+
+  window.addEventListener("popstate", () => {
+    const hashView = window.location.hash.replace(/^#|-view$/g, "");
+    navigateToView(hashView || "overview", false);
+  });
+
+  if (elements.themeToggle) {
+    elements.themeToggle.addEventListener("click", () => {
+      const isDark = document.documentElement.dataset.theme === "dark";
+      applyTheme(isDark ? "light" : "dark", true);
+    });
+  }
+
+  if (elements.gpxInput && elements.form) {
+    elements.gpxInput.addEventListener("change", async () => {
+      const file = elements.gpxInput.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const stats = parseGpxStats(text);
+        const nameField = elements.form.querySelector('input[name="name"]');
+        const distanceField = elements.form.querySelector('input[name="distance"]');
+        const durationField = elements.form.querySelector('input[name="duration"]');
+        const elevationField = elements.form.querySelector('input[name="elevation"]');
+        const dateField = elements.form.querySelector('input[name="date"]');
+
+        if (nameField && !nameField.value.trim() && stats.name) nameField.value = stats.name;
+        if (distanceField && stats.distanceKm > 0) distanceField.value = String(stats.distanceKm);
+        if (durationField && stats.durationMin) durationField.value = String(stats.durationMin);
+        if (elevationField) elevationField.value = String(stats.elevationGainM);
+        if (dateField && stats.dateStr) dateField.value = stats.dateStr;
+
+        if (elements.gpxSummary) {
+          elements.gpxSummary.textContent = `Loaded ${stats.distanceKm} km, ↗ ${stats.elevationGainM} m${stats.durationMin ? `, ${stats.durationMin} min` : ""}.`;
+        }
+      } catch (error) {
+        if (elements.gpxSummary) elements.gpxSummary.textContent = error.message || "Could not read GPX file.";
+      }
+    });
+  }
+
+  if (elements.form) {
+    elements.form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!hasActiveAuthSession()) {
+        syncAuthGate();
+        return;
+      }
+
+      const formData = new FormData(elements.form);
+      const name = String(formData.get("name") || "").trim();
+      const type = ACTIVITY_TYPES.includes(String(formData.get("type"))) ? String(formData.get("type")) : "run";
+      const distance = Number(formData.get("distance"));
+      const duration = Number(formData.get("duration"));
+      const elevation = Number(formData.get("elevation")) || 0;
+      const date = String(formData.get("date") || relativeDate(0));
+      const note = String(formData.get("note") || "").trim();
+      const visibility = formData.get("visibility") === "public" ? "public" : "private";
+      const photoFile = formData.get("photo");
+
+      if (!name || Number.isNaN(distance) || distance <= 0 || Number.isNaN(duration) || duration <= 0) {
+        if (elements.formError) elements.formError.textContent = "Enter a name, distance (> 0), and duration (> 0).";
+        return;
+      }
+
+      let photo = "";
+      try {
+        if (photoFile instanceof File && photoFile.size > 0) {
+          photo = await readActivityPhoto(photoFile);
+        }
+      } catch (error) {
+        if (elements.formError) elements.formError.textContent = error.message;
+        return;
+      }
+
+      const nextActivity = normalizeActivity({
+        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name,
+        type,
+        distance,
+        duration,
+        elevation,
+        date,
+        note,
+        visibility,
+        photo,
+      });
+
+      activities = [nextActivity, ...activities];
+      if (!saveActivities(activities, currentUserId)) {
+        if (elements.formError) elements.formError.textContent = "Could not save activity to browser storage.";
+        return;
+      }
+
+      render();
+      elements.dialog?.close();
+      showToast("Activity logged.");
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    const deleteBtn = event.target.closest("[data-delete-id]");
+    if (deleteBtn) {
+      const id = deleteBtn.dataset.deleteId;
+      activities = activities.filter((activity) => activity.id !== id);
+      saveActivities(activities, currentUserId);
+      render();
+      showToast("Activity removed.");
+      return;
+    }
+
+    const photoBtn = event.target.closest("[data-photo-id]");
+    if (photoBtn && elements.photoDialog && elements.photoPreview) {
+      const activity = activities.find((item) => item.id === photoBtn.dataset.photoId);
+      if (activity?.photo) {
+        elements.photoPreview.src = activity.photo;
+        elements.photoDialog.showModal();
+      }
+    }
+  });
+
+  document.addEventListener("change", (event) => {
+    const visSelect = event.target.closest("[data-visibility-id]");
+    if (visSelect) {
+      const id = visSelect.dataset.visibilityId;
+      const nextVisibility = visSelect.value === "public" ? "public" : "private";
+      activities = activities.map((activity) => (
+        activity.id === id ? { ...activity, visibility: nextVisibility } : activity
+      ));
+      saveActivities(activities, currentUserId);
+      renderActivities();
+      showToast(`Visibility set to ${nextVisibility}.`);
+    }
+  });
+
+  [elements.feedTypeFilter, elements.feedWeekFilter].forEach((select) => {
+    select?.addEventListener("change", renderPublicActivities);
+  });
+
+  [elements.progressWeekFilter, elements.progressTypeFilter].forEach((select) => {
+    select?.addEventListener("change", renderProgress);
+  });
+
+  elements.lifetimeYearFilter?.addEventListener("change", renderLifetimeChart);
+  window.addEventListener("resize", renderLifetimeChart);
 }
 
-elements.activities?.addEventListener("click", handleActivityListClick);
-elements.feedActivities?.addEventListener("click", handleActivityListClick);
-elements.activities?.addEventListener("change", handleActivityVisibilityChange);
-elements.feedActivities?.addEventListener("change", handleActivityVisibilityChange);
+const savedTheme = (() => {
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY);
+  } catch (error) {
+    return null;
+  }
+})();
+applyTheme(savedTheme || "light", false);
 
-elements.profileTrigger?.addEventListener("click", openLoginModal);
-elements.topbarAvatar?.addEventListener("click", openLoginModal);
-elements.loginForm?.addEventListener("submit", handleLoginSubmit);
-elements.cancelLoginButton?.addEventListener("click", closeLoginModal);
-document.querySelector("#cancel-login-secondary")?.addEventListener("click", closeLoginModal);
-elements.logoutButton?.addEventListener("click", handleLogout);
+const initialHashView = window.location.hash.replace(/^#|-view$/g, "");
+if (["overview", "activities", "progress"].includes(initialHashView)) {
+  navigateToView(initialHashView, false);
+}
 
+bindEvents();
 render();
+syncAuthGate();
